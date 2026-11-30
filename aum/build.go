@@ -125,7 +125,8 @@ type ChannelSpec struct {
 // AuxSend describes one post-fader aux send: the channel's post-fader signal is
 // also sent into mix bus BusIndex at Amount (0..1, the BusSendAmount stored in
 // the node's archiveNodeState). A channel may carry several. Authored as a
-// BusSendDescription slot, the same routing primitive buildBusSend builds.
+// BusSendDescription slot, the same routing primitive buildBusSend builds,
+// whose collection lists SendAmountTarget, so the amount can be mapped.
 type AuxSend struct {
 	BusIndex int     // which mix bus to send into
 	Amount   float64 // send level 0..1
@@ -890,7 +891,7 @@ func (c *paramCollection) build(b *Builder, report *BuildReport) (keys, objs []a
 // buildBuiltinSlotCatalogue builds a built-in routing node slot's collection.
 // Every built-in node has the reserved _AUMNode:Bypass trigger and the
 // _collection_map_name meta key. Controllable nodes also supply their own
-// targets, such as the panner's Pan.
+// targets, such as the panner's Pan and a Bus Send's Send amount.
 func buildBuiltinSlotCatalogue(b *Builder, name string, report *BuildReport, targets ...string) map[string]any {
 	if name == "" {
 		name = "slot"
@@ -906,9 +907,18 @@ func buildBuiltinSlotCatalogue(b *Builder, name string, report *BuildReport, tar
 	return newNSDict(b, keys, objs)
 }
 
+// SendAmountTarget is the MIDI-control target of a Bus Send's amount in its
+// slot's collection, as AUM 1.4.8 catalogues it: "Send amount", the node's
+// knob from 0 to 1, a linear gain. A CC mapped to it moves the send while the
+// session plays.
+const SendAmountTarget = "Send amount"
+
 func (s builtinSlot) targets() []string {
-	if s.class == classPan {
+	switch s.class {
+	case classPan:
 		return []string{"Pan"}
+	case classBusSend:
+		return []string{SendAmountTarget}
 	}
 	return nil
 }

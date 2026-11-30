@@ -600,8 +600,9 @@ func systemControlMeta(target string) (string, *device.ValueSpec) {
 	}
 }
 
-// builtinTargetName names a built-in routing-node target (BusSendAmount,
-// StereoBalance, the reserved _AUMNode triggers …) for the session device.
+// builtinTargetName names a built-in routing-node target (a Bus Send's
+// SendAmountTarget, a panner's Pan, the reserved _AUMNode triggers …) for the
+// session device.
 func builtinTargetName(target string) string {
 	switch target {
 	case "_AUMNode:Bypass":
