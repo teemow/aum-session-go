@@ -486,13 +486,18 @@ func hwBus(b *Builder, chanL, chanR int, portName, portType string, numChannels 
 }
 
 // buildMetroOutDesc authors the metronome output routing: a direct
-// HWOutputDescription object (not an AUMNodeArchive wrapper) sending the click
-// to hardware output bus 0 (the speaker), the AUM default.
-func buildMetroOutDesc(b *Builder) map[string]any {
+// HWOutputDescription object (not an AUMNodeArchive wrapper). Nil sends the
+// click stereo to hardware output bus 0 (the speaker), AUM's default.
+func buildMetroOutDesc(b *Builder, spec *MetronomeSpec) map[string]any {
+	var hwBus, mono uint64
+	if spec != nil {
+		hwBus = uint64(spec.HWBusIndex)
+		mono = uint64(spec.MonoSelect)
+	}
 	return map[string]any{
 		"$class":     b.ClassDef(classHWOutput, "HWBusDescription", "NodeDescription"),
-		"hwBusIndex": uint64(0),
-		"monoSelect": uint64(0),
+		"hwBusIndex": hwBus,
+		"monoSelect": mono,
 	}
 }
 
@@ -528,10 +533,27 @@ func buildKeyboardState(b *Builder) map[string]any {
 // full 12-key shape a real AUM v13 session carries, not just clockTempo.
 // Authoring only clockTempo (the old behaviour) made AUM apply its own
 // defaults for the rest (and risked it rejecting a too-thin transport block);
-// these values match a freshly-saved AUM session: 4 beats/bar, MIDI clock off
-// but SPP on, metronome off at 0.6 level, no pre-roll, 1-tick sync quant. Only
-// clockTempo varies per spec.
-func buildTransportClock(b *Builder, tempo float64) map[string]any {
+// a nil spec matches a freshly-saved AUM session: 4 beats/bar, MIDI clock off
+// but SPP on, metronome off at 0.6 level, no pre-roll, 1-tick sync quant.
+func buildTransportClock(b *Builder, tempo float64, spec *ClockSpec) map[string]any {
+	beatsPerBar := uint64(4)
+	metronome := false
+	metroLevel := float32(0.6)
+	preRoll := uint64(0)
+	preRollMetro := false
+	sendMIDI := false
+	if spec != nil {
+		if spec.BeatsPerBar > 0 {
+			beatsPerBar = uint64(spec.BeatsPerBar)
+		}
+		metronome = spec.Metronome
+		if spec.MetronomeLevel != nil {
+			metroLevel = float32(*spec.MetronomeLevel)
+		}
+		preRoll = uint64(spec.PreRoll)
+		preRollMetro = spec.PreRollMetronome
+		sendMIDI = spec.SendMIDI
+	}
 	return newNSDict(b,
 		[]any{
 			b.Intern("clockTempo"),
@@ -549,15 +571,15 @@ func buildTransportClock(b *Builder, tempo float64) map[string]any {
 		},
 		[]any{
 			b.Intern(tempo),        // clockTempo (BPM, double)
-			b.Intern(uint64(4)),    // clockBeatsPerBar
+			b.Intern(beatsPerBar),  // clockBeatsPerBar
 			b.Intern(uint64(0)),    // clockLinkOffset
-			b.Intern(false),        // clockMetronome
-			b.Intern(float32(0.6)), // clockMetronomeLevel
+			b.Intern(metronome),    // clockMetronome
+			b.Intern(metroLevel),   // clockMetronomeLevel
 			b.Intern(uint64(1)),    // clockMidiLatency
 			b.Intern(uint64(0)),    // clockMidiOffset
-			b.Intern(uint64(0)),    // clockPreRoll
-			b.Intern(false),        // clockPreRollMetronome
-			b.Intern(false),        // clockSendMidi
+			b.Intern(preRoll),      // clockPreRoll
+			b.Intern(preRollMetro), // clockPreRollMetronome
+			b.Intern(sendMIDI),     // clockSendMidi
 			b.Intern(true),         // clockSendSPP
 			b.Intern(uint64(1)),    // clockSyncQuant
 		},

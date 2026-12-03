@@ -529,7 +529,7 @@ func TestBuildMetroOutDescAndKeyboardState(t *testing.T) {
 	b := a.NewBuilder()
 	s := NewSession(a)
 
-	metro := buildMetroOutDesc(b)
+	metro := buildMetroOutDesc(b, nil)
 	if cn := s.a.ClassName(metro); cn != classHWOutput {
 		t.Fatalf("metroOutDesc class = %q, want %q", cn, classHWOutput)
 	}
@@ -570,7 +570,7 @@ func TestBusesRoundTrip(t *testing.T) {
 		"nodeArchives":  b.Intern(newNSArray(b, []any{b.Intern(newNSArray(b, nil))})),
 		"mixBusses":     b.Intern(buildMixBusses(b, nil)),
 		"hwBusses":      b.Intern(buildHwBusses(b, HardwareX32)),
-		"metroOutDesc":  b.Intern(buildMetroOutDesc(b)),
+		"metroOutDesc":  b.Intern(buildMetroOutDesc(b, nil)),
 		"keyboardState": b.Intern(buildKeyboardState(b)),
 	})
 	a.Top = map[string]any{"root": b.Intern(root)}

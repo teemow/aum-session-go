@@ -63,6 +63,34 @@ type BuildSpec struct {
 	// targets one of the 16 buses by index; unlisted buses stay the default
 	// unnamed/uncolored {NSNull, NSNull}. See MixBusSpec.
 	MixBusses []MixBusSpec
+
+	// Metronome, when non-nil, overrides AUM's metronome hardware output
+	// routing (root["metroOutDesc"]). Nil sends stereo to hardware output 0
+	// (AUM's default).
+	Metronome *MetronomeSpec
+
+	// Clock, when non-nil, overrides the non-tempo fields of
+	// root["transportClockState"] (beats per bar, playback/count-in click,
+	// pre-roll, MIDI clock). Nil keeps AUM's freshly-saved defaults.
+	Clock *ClockSpec
+}
+
+// MetronomeSpec configures AUM's metronome hardware output routing
+// (root["metroOutDesc"]). HWBusIndex selects the 0-based hardware output pair
+// (0 = 1/2, 1 = 3/4, ...) and MonoSelect selects 0 stereo, 1 left, or 2 right.
+type MetronomeSpec struct {
+	HWBusIndex int
+	MonoSelect int
+}
+
+// ClockSpec configures the non-tempo fields of root["transportClockState"].
+type ClockSpec struct {
+	BeatsPerBar      int      // 0 defaults to 4
+	Metronome        bool     // clockMetronome (playback click)
+	MetronomeLevel   *float64 // nil defaults to 0.6 (0..1)
+	PreRoll          int      // clockPreRoll (bars before bar 1)
+	PreRollMetronome bool     // clockPreRollMetronome (count-in click)
+	SendMIDI         bool     // clockSendMidi (MIDI clock out)
 }
 
 // ChannelSpec is one mixer strip to author. Fader applies only to audio strips
@@ -535,6 +563,25 @@ func componentProducesAudio(typ string) bool {
 // node (instrument / generator). An effect-headed channel with no source has a
 // dangling input element that AUM dereferences during render.
 func validateRenderGraph(spec BuildSpec) error {
+	if spec.Metronome != nil {
+		if spec.Metronome.HWBusIndex < 0 {
+			return fmt.Errorf("metronome hwBusIndex %d must be non-negative", spec.Metronome.HWBusIndex)
+		}
+		if spec.Metronome.MonoSelect < 0 || spec.Metronome.MonoSelect > 2 {
+			return fmt.Errorf("metronome monoSelect %d must be 0 (stereo), 1 (left) or 2 (right)", spec.Metronome.MonoSelect)
+		}
+	}
+	if spec.Clock != nil {
+		if spec.Clock.BeatsPerBar < 0 {
+			return fmt.Errorf("clock beatsPerBar %d must be non-negative", spec.Clock.BeatsPerBar)
+		}
+		if spec.Clock.PreRoll < 0 {
+			return fmt.Errorf("clock preRoll %d must be non-negative", spec.Clock.PreRoll)
+		}
+		if spec.Clock.MetronomeLevel != nil && (math.IsNaN(*spec.Clock.MetronomeLevel) || math.IsInf(*spec.Clock.MetronomeLevel, 0) || *spec.Clock.MetronomeLevel < 0 || *spec.Clock.MetronomeLevel > 1) {
+			return fmt.Errorf("clock metronomeLevel %v must be finite within 0..1", *spec.Clock.MetronomeLevel)
+		}
+	}
 	for i, ch := range spec.Channels {
 		for j, n := range ch.Nodes {
 			if err := validateNodeState(n); err != nil {
@@ -695,7 +742,7 @@ func BuildSession(spec BuildSpec) (*Session, BuildReport, error) {
 		[]any{b.Intern(transport), b.Intern(system), b.Intern(channelsColl)},
 	)
 
-	clock := buildTransportClock(b, tempo)
+	clock := buildTransportClock(b, tempo, spec.Clock)
 
 	rootFields := map[string]any{
 		"version":             int64(13),
@@ -710,7 +757,7 @@ func BuildSession(spec BuildSpec) (*Session, BuildReport, error) {
 		// metronome output routing and the on-screen keyboard defaults.
 		"mixBusses":     b.Intern(buildMixBusses(b, spec.MixBusses)),
 		"hwBusses":      b.Intern(buildHwBusses(b, spec.Hardware)),
-		"metroOutDesc":  b.Intern(buildMetroOutDesc(b)),
+		"metroOutDesc":  b.Intern(buildMetroOutDesc(b, spec.Metronome)),
 		"keyboardState": b.Intern(buildKeyboardState(b)),
 		// Session-level scalars a real AUM v13 session always carries: an empty
 		// folder string and a zero minimum-latency double. notes is an UNSET

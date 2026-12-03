@@ -100,6 +100,37 @@ func (s *Session) Tempo() float64 {
 	return s.scalarFloat(clock["clockTempo"])
 }
 
+// Metronome returns the metronome's hardware output routing from
+// root["metroOutDesc"], or ok=false if absent.
+func (s *Session) Metronome() (MetronomeSpec, bool) {
+	m := s.rawObj(s.root["metroOutDesc"])
+	if m == nil {
+		return MetronomeSpec{}, false
+	}
+	return MetronomeSpec{
+		HWBusIndex: int(s.scalarUint(m["hwBusIndex"])),
+		MonoSelect: int(s.scalarUint(m["monoSelect"])),
+	}, true
+}
+
+// Clock returns the transport clock settings from root["transportClockState"],
+// or ok=false if absent.
+func (s *Session) Clock() (ClockSpec, bool) {
+	clock := s.dict(s.root["transportClockState"])
+	if clock == nil {
+		return ClockSpec{}, false
+	}
+	lvl := s.scalarFloat(clock["clockMetronomeLevel"])
+	return ClockSpec{
+		BeatsPerBar:      int(s.scalarUint(clock["clockBeatsPerBar"])),
+		Metronome:        s.scalarBool(clock["clockMetronome"]),
+		MetronomeLevel:   &lvl,
+		PreRoll:          int(s.scalarUint(clock["clockPreRoll"])),
+		PreRollMetronome: s.scalarBool(clock["clockPreRollMetronome"]),
+		SendMIDI:         s.scalarBool(clock["clockSendMidi"]),
+	}, true
+}
+
 // --- Channels & nodes ----------------------------------------------------
 
 // ChannelKind distinguishes audio strips from MIDI strips.
