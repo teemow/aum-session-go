@@ -13,18 +13,33 @@ package aum
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/teemow/midi-device/device"
 )
 
 // MIDIEndpoint identifies one end of a MIDI route. A node endpoint is a hosted
 // AUv3 slot ({Channel, Slot}, 0-based). A built-in endpoint (Builtin != "")
-// names an AUM target like "MIDI Control" or "Keyboard"; its Channel/Slot are
-// ignored.
+// names an AUM target like "MIDI Control" or "Keyboard". A CoreMIDI endpoint
+// (CoreMIDI != "") names an external source ("CoreMIDISrc:<name>") or
+// destination ("CoreMIDIDest:<name>") such as "ThreeFoot Bluetooth" or "Toro".
+// Clock selects AUM's built-in MIDI Clock source ("AUM_MIDI_Clock_Src", From
+// only). Non-node endpoints ignore Channel/Slot.
 type MIDIEndpoint struct {
 	Channel int
 	Slot    int
 	Builtin string
+
+	// CoreMIDI names an external CoreMIDI endpoint as AUM keys it (e.g.
+	// "ThreeFoot Bluetooth", "Toro", "X-USB"). Category optionally sets its
+	// matrix category ("Bluetooth", "Hardware"); when empty, names ending in
+	// " Bluetooth" use "Bluetooth" and all others use "Hardware".
+	CoreMIDI string
+	Category string
+
+	// Clock selects AUM's built-in MIDI Clock source ("AUM_MIDI_Clock_Src",
+	// From endpoint only).
+	Clock bool
 
 	// Port is the source's MIDI-output port name (a From endpoint only). AUM
 	// keys a node source as "Node:Chan<C>:Slot<S>:<port>", where <port> is the
@@ -38,6 +53,33 @@ type MIDIEndpoint struct {
 	// everything. AUM stores one filter per destination, not per connection, so
 	// every route into one destination must agree on its filter.
 	Filter *MIDIFilter
+}
+
+func coreMIDICategory(name, explicit string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if strings.HasSuffix(name, " Bluetooth") {
+		return "Bluetooth"
+	}
+	return "Hardware"
+}
+
+func validateEndpointKinds(ep MIDIEndpoint) error {
+	kinds := 0
+	if ep.Builtin != "" {
+		kinds++
+	}
+	if ep.CoreMIDI != "" {
+		kinds++
+	}
+	if ep.Clock {
+		kinds++
+	}
+	if kinds > 1 {
+		return fmt.Errorf("endpoint cannot combine Builtin, CoreMIDI and Clock")
+	}
+	return nil
 }
 
 // MIDIFilter is the filter AUM applies to everything arriving at one
@@ -111,8 +153,9 @@ func (f MIDIFilter) equal(o MIDIFilter) bool {
 	return true
 }
 
-// MIDIRoute connects one node's MIDI output (From, always a node) to one or
-// more destinations (To: nodes and/or built-ins).
+// MIDIRoute connects one MIDI source (a hosted node, a CoreMIDI source, or
+// AUM's MIDI Clock) to one or more destinations (nodes, built-ins, or CoreMIDI
+// destinations).
 type MIDIRoute struct {
 	From MIDIEndpoint
 	To   []MIDIEndpoint
@@ -188,25 +231,46 @@ func (s *Session) SetMIDIRoutes(routes []MIDIRoute) error {
 	}
 
 	for ri, r := range routes {
-		if r.From.Builtin != "" {
-			return fmt.Errorf("aum: route %d From must be a node (a built-in cannot be a MIDI source here)", ri)
+		if err := validateEndpointKinds(r.From); err != nil {
+			return fmt.Errorf("aum: route %d From: %w", ri, err)
 		}
-		name, ok := s.nodeDisplayName(r.From.Channel, r.From.Slot)
-		if !ok {
-			return fmt.Errorf("aum: route %d From: no node at channel %d slot %d", ri, r.From.Channel, r.From.Slot)
+		var srcKey string
+		switch {
+		case r.From.Builtin != "":
+			return fmt.Errorf("aum: route %d From must be a node, CoreMIDI source, or Clock (a built-in cannot be a MIDI source here)", ri)
+		case r.From.Clock:
+			srcKey = "AUM_MIDI_Clock_Src"
+			srcInfo[srcKey] = infoEntry{name: "MIDI Clock", category: "Built-in"}
+		case r.From.CoreMIDI != "":
+			srcKey = "CoreMIDISrc:" + r.From.CoreMIDI
+			srcInfo[srcKey] = infoEntry{name: r.From.CoreMIDI, category: coreMIDICategory(r.From.CoreMIDI, r.From.Category)}
+		default:
+			name, ok := s.nodeDisplayName(r.From.Channel, r.From.Slot)
+			if !ok {
+				return fmt.Errorf("aum: route %d From: no node at channel %d slot %d", ri, r.From.Channel, r.From.Slot)
+			}
+			srcKey = s.midiSourceKey(r.From)
+			srcInfo[srcKey] = infoEntry{name: name, category: "Audio Unit"}
 		}
-		srcKey := s.midiSourceKey(r.From)
-		srcInfo[srcKey] = infoEntry{name: name, category: "Audio Unit"}
 
 		if len(r.To) == 0 {
 			return fmt.Errorf("aum: route %d has no destinations", ri)
 		}
 		for di, dst := range r.To {
+			if err := validateEndpointKinds(dst); err != nil {
+				return fmt.Errorf("aum: route %d To %d: %w", ri, di, err)
+			}
 			var dstKey string
-			if dst.Builtin != "" {
+			switch {
+			case dst.Clock:
+				return fmt.Errorf("aum: route %d To %d: Clock is a source-only MIDI endpoint", ri, di)
+			case dst.CoreMIDI != "":
+				dstKey = "CoreMIDIDest:" + dst.CoreMIDI
+				dstInfo[dstKey] = infoEntry{name: dst.CoreMIDI, category: coreMIDICategory(dst.CoreMIDI, dst.Category)}
+			case dst.Builtin != "":
 				dstKey = "BuiltIn:" + dst.Builtin
 				dstInfo[dstKey] = infoEntry{name: dst.Builtin, category: "Built-in"}
-			} else {
+			default:
 				dname, ok := s.nodeDisplayName(dst.Channel, dst.Slot)
 				if !ok {
 					return fmt.Errorf("aum: route %d To %d: no node at channel %d slot %d", ri, di, dst.Channel, dst.Slot)

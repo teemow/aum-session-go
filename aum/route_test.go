@@ -393,3 +393,130 @@ func TestMIDIRouteFilterErrors(t *testing.T) {
 		t.Errorf("agreeing filters: %v", err)
 	}
 }
+
+// TestMIDIRouteCoreMIDIAndClock checks CoreMIDI sources/destinations and AUM's
+// built-in MIDI Clock source round-trip with the exact matrix keys and info
+// triples AUM saves (ThreeFoot Bluetooth -> MIDI Control, Clock -> Toro/X-USB).
+func TestMIDIRouteCoreMIDIAndClock(t *testing.T) {
+	ctl := MIDIEndpoint{Builtin: "MIDI Control", Filter: &MIDIFilter{Channels: []int{1, 15, 16}}}
+	spec := multiTrackSpec([]MIDIRoute{
+		{From: MIDIEndpoint{Channel: 0, Slot: 0}, To: []MIDIEndpoint{ctl}},
+		{From: MIDIEndpoint{CoreMIDI: "ThreeFoot Bluetooth"}, To: []MIDIEndpoint{ctl}},
+		{From: MIDIEndpoint{Clock: true}, To: []MIDIEndpoint{
+			{CoreMIDI: "Toro"},
+			{CoreMIDI: "teemow-pedals Bluetooth"},
+		}},
+	})
+	s, _, err := BuildSession(spec)
+	if err != nil {
+		t.Fatalf("BuildSession: %v", err)
+	}
+	data, err := s.Archive().Encode()
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	re, err := Open(data)
+	if err != nil {
+		t.Fatalf("re-open: %v", err)
+	}
+
+	assertConnection(t, re, "CoreMIDISrc:ThreeFoot Bluetooth", "BuiltIn:MIDI Control")
+	assertConnection(t, re, "AUM_MIDI_Clock_Src", "CoreMIDIDest:Toro")
+	assertConnection(t, re, "AUM_MIDI_Clock_Src", "CoreMIDIDest:teemow-pedals Bluetooth")
+
+	matrix := re.dict(re.root["midiMatrixState"])
+	checkInfo := func(dictKey, epKey, wantName, wantCat string) {
+		t.Helper()
+		info := re.dict(matrix[dictKey])
+		arr := re.array(info[epKey])
+		if len(arr) != 3 {
+			t.Fatalf("%s[%q] len = %d, want 3", dictKey, epKey, len(arr))
+		}
+		if got := re.str(arr[0]); got != wantName {
+			t.Errorf("%s[%q] name = %q, want %q", dictKey, epKey, got, wantName)
+		}
+		if got := re.str(arr[1]); got != wantCat {
+			t.Errorf("%s[%q] category = %q, want %q", dictKey, epKey, got, wantCat)
+		}
+	}
+	checkInfo("sourcesInfo", "CoreMIDISrc:ThreeFoot Bluetooth", "ThreeFoot Bluetooth", "Bluetooth")
+	checkInfo("sourcesInfo", "AUM_MIDI_Clock_Src", "MIDI Clock", "Built-in")
+	checkInfo("destsInfo", "CoreMIDIDest:Toro", "Toro", "Hardware")
+	checkInfo("destsInfo", "CoreMIDIDest:teemow-pedals Bluetooth", "teemow-pedals Bluetooth", "Bluetooth")
+
+	// Reject invalid combinations and Clock as destination.
+	for name, routes := range map[string][]MIDIRoute{
+		"clock as dest": {{From: MIDIEndpoint{Channel: 0, Slot: 0}, To: []MIDIEndpoint{{Clock: true}}}},
+		"mixed kinds":   {{From: MIDIEndpoint{CoreMIDI: "ThreeFoot Bluetooth", Clock: true}, To: []MIDIEndpoint{ctl}}},
+	} {
+		if _, _, err := BuildSession(multiTrackSpec(routes)); err == nil {
+			t.Errorf("%s: BuildSession succeeded, want an error", name)
+		}
+	}
+}
+
+// TestBuildSessionMetronomeAndClock checks configurable metronome routing
+// (mono X-USB output 3) and transportClockState fields round-trip cleanly.
+func TestBuildSessionMetronomeAndClock(t *testing.T) {
+	lvl := 0.75
+	spec := BuildSpec{
+		Title:    "X32 Click",
+		Tempo:    108,
+		Hardware: HardwareX32,
+		Metronome: &MetronomeSpec{
+			HWBusIndex: 1,
+			MonoSelect: 1,
+		},
+		Clock: &ClockSpec{
+			BeatsPerBar:      6,
+			Metronome:        true,
+			MetronomeLevel:   &lvl,
+			PreRoll:          1,
+			PreRollMetronome: true,
+			SendMIDI:         true,
+		},
+		Channels: []ChannelSpec{{Kind: KindAudio, Title: "Master"}},
+	}
+	s, _, err := BuildSession(spec)
+	if err != nil {
+		t.Fatalf("BuildSession: %v", err)
+	}
+	data, err := s.Archive().Encode()
+	if err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	re, err := Open(data)
+	if err != nil {
+		t.Fatalf("re-open: %v", err)
+	}
+
+	metro, ok := re.Metronome()
+	if !ok || metro.HWBusIndex != 1 || metro.MonoSelect != 1 {
+		t.Fatalf("Metronome() = (%+v, %v), want ({1 1}, true)", metro, ok)
+	}
+	clk, ok := re.Clock()
+	if !ok {
+		t.Fatal("Clock() missing")
+	}
+	if clk.BeatsPerBar != 6 || !clk.Metronome || clk.PreRoll != 1 || !clk.PreRollMetronome || !clk.SendMIDI {
+		t.Fatalf("Clock() = %+v, unexpected fields", clk)
+	}
+	if clk.MetronomeLevel == nil || *clk.MetronomeLevel < 0.74 || *clk.MetronomeLevel > 0.76 {
+		t.Fatalf("MetronomeLevel = %v, want ~0.75", clk.MetronomeLevel)
+	}
+
+	// Reject out-of-range metronome and clock settings.
+	bad := 1.5
+	for name, mut := range map[string]func(*BuildSpec){
+		"negative hwBus": func(sp *BuildSpec) { sp.Metronome = &MetronomeSpec{HWBusIndex: -1} },
+		"bad monoSelect": func(sp *BuildSpec) { sp.Metronome = &MetronomeSpec{MonoSelect: 3} },
+		"bad metroLevel": func(sp *BuildSpec) { sp.Clock = &ClockSpec{MetronomeLevel: &bad} },
+		"negative pre":   func(sp *BuildSpec) { sp.Clock = &ClockSpec{PreRoll: -1} },
+	} {
+		sp := BuildSpec{Channels: []ChannelSpec{{Kind: KindAudio, Title: "Master"}}}
+		mut(&sp)
+		if _, _, err := BuildSession(sp); err == nil {
+			t.Errorf("%s: BuildSession succeeded, want an error", name)
+		}
+	}
+}
