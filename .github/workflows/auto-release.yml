@@ -4,7 +4,7 @@ on:
     branches: [main]
 jobs:
   release:
-    uses: teemow/github-workflows/.github/workflows/auto-release.yml@bc8eb94a1a9a761f175778595678a30ee3c4ce3f # main
+    uses: teemow/github-workflows/.github/workflows/auto-release.yml@c56cda8957dafa8d0853372f25abfeec11c134b4 # main
     permissions:
       contents: write
       pull-requests: read
