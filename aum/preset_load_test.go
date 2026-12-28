@@ -1,6 +1,7 @@
 package aum
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/teemow/midi-device/device"
@@ -116,6 +117,44 @@ func TestAddPresetLoadErrors(t *testing.T) {
 		if err := s.AddPresetLoad(tc.channel, tc.slot, tc.p); err == nil {
 			t.Errorf("%s: AddPresetLoad succeeded, want an error", name)
 		}
+	}
+}
+
+// TestAddPresetLoadReadsItsOwnNode checks that a preset costs the same to add
+// however many another node has, and that only the node's own count as added
+// already.
+func TestAddPresetLoadReadsItsOwnNode(t *testing.T) {
+	spec := presetSpec()
+	bass := spec.Channels[0]
+	bass.Title = "Bass"
+	spec.Channels = append(spec.Channels, bass)
+	s, _, err := BuildSession(spec)
+	if err != nil {
+		t.Fatalf("BuildSession: %v", err)
+	}
+	next := 0
+	add := func(channel int) {
+		p := PresetLoad{Name: fmt.Sprintf("Preset %d", next), Number: next, Program: next % 128, Channel: 1}
+		if err := s.AddPresetLoad(channel, 0, p); err != nil {
+			t.Fatalf("AddPresetLoad(%q) on channel %d: %v", p.Name, channel, err)
+		}
+		next++
+	}
+	add(0)
+	few := testing.AllocsPerRun(20, func() { add(0) })
+	for range 500 {
+		add(2)
+	}
+	if many := testing.AllocsPerRun(20, func() { add(0) }); many > 2*few {
+		t.Errorf("a preset takes %.0f allocations beside 500 of another node, and %.0f without them", many, few)
+	}
+
+	shared := PresetLoad{Name: "Preset 500", Program: 3, Channel: 2}
+	if err := s.AddPresetLoad(0, 0, shared); err != nil {
+		t.Errorf("a preset only the other node has: %v", err)
+	}
+	if err := s.AddPresetLoad(0, 0, shared); err == nil {
+		t.Error("the same preset was added twice")
 	}
 }
 
