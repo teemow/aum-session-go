@@ -112,10 +112,8 @@ func (s *Session) AddPresetLoad(channelIndex, slot int, p PresetLoad) error {
 		s.setField(coll, presetEditorStatesKey, states)
 	}
 
-	for _, existing := range s.PresetLoads(channelIndex, slot) {
-		if existing.Name == p.Name {
-			return fmt.Errorf("aum: channel %d slot %d already has a preset load for %q", channelIndex, slot, p.Name)
-		}
+	if s.loadsPreset(coll, p.Name) {
+		return fmt.Errorf("aum: channel %d slot %d already has a preset load for %q", channelIndex, slot, p.Name)
 	}
 
 	entries, _ := states["NS.objects"].([]any)
@@ -141,6 +139,23 @@ func (s *Session) AddPresetLoad(channelIndex, slot int, p PresetLoad) error {
 	})
 	s.setField(coll, fmt.Sprintf("%d:%d:%s", idx, PresetLocationFactory, p.Name), leaf)
 	return nil
+}
+
+// loadsPreset reports whether a node's preset-load collection has an action for the
+// preset called name, as PresetLoads lists them. It reads that one action alone: a
+// session may have hundreds, and reading all its mappings for each that is added
+// takes seconds.
+func (s *Session) loadsPreset(coll map[string]any, name string) bool {
+	for key, val := range s.dict(coll) {
+		parts := strings.SplitN(key, ":", 3)
+		if len(parts) != 3 || parts[2] != name {
+			continue
+		}
+		if m, ok := s.readLeaf(s.dict(val)); ok && m.Spec.Enabled && m.Spec.Type == SpecStateTypePC {
+			return true
+		}
+	}
+	return false
 }
 
 // PresetLoads returns the "Preset Load" actions of the node at
