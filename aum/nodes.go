@@ -47,6 +47,7 @@ const (
 	classBusSource    = "BusSourceDescription"
 	classBusSend      = "BusSendDescription"
 	classPan          = "PanDescription"
+	classTimeOffset   = "TimeShiftNodeDescription"
 	classFilePlayer   = "FilePlayerNodeDescription"
 	classEmptySlot    = "$null" // the trailing add-effect slot
 	auStateDocVersion = 1       // AuStateDoc.version AUM stamps for hosted AUv3 nodes
@@ -652,4 +653,11 @@ func sortedKeys[V any](m map[string]V) []string {
 // no node-level fields beyond its class, and a PanPosition in node state.
 func buildPan(b *Builder, position float64) map[string]any {
 	return builtinNode(b, classPan, nil, map[string]any{"_version": uint64(1), "PanPosition": float32(position)})
+}
+
+// buildTimeOffset follows a Time Offset node read from an AUM-saved session:
+// no node-level fields beyond its class, and the offset in milliseconds in
+// node state.
+func buildTimeOffset(b *Builder, ms float64) map[string]any {
+	return builtinNode(b, classTimeOffset, nil, map[string]any{"timeOffset": ms})
 }
