@@ -137,6 +137,12 @@ type ChannelSpec struct {
 	// before sends and the tap. -1 is left, 0 centre, +1 right.
 	// nil authors no node, preserving sessions without pan.
 	Pan *float64
+	// TimeOffsetMS adds AUM's built-in Time Offset after the panner, before
+	// sends and the tap. A negative one has AUM take the strip for that much
+	// slower than it is and hold everything else back, so the strip itself
+	// waits less for the slowest one: at minus the session's latency
+	// compensation (Engine Info) not at all. 0 authors no node.
+	TimeOffsetMS float64
 	// AuxSends, when non-empty, authors post-fader BusSendDescription nodes —
 	// the aux sends a channel taps into additional mix buses while still
 	// flowing to its own Output (Neon Ghosts' input channels carry several).
@@ -405,6 +411,7 @@ type builtinSlot struct {
 	monoSelect int
 	sendAmount float64 // classBusSend: the send level (BusSendAmount)
 	pan        float64 // classPan: PanPosition
+	offsetMS   float64 // classTimeOffset: timeOffset
 }
 
 // slotDesc is one resolved chain slot: either a hosted AUv3 node (auv3 true,
@@ -505,6 +512,9 @@ func channelSlots(ch ChannelSpec) ([]slotDesc, int) {
 		if ch.Pan != nil {
 			add(slotDesc{builtin: builtinSlot{class: classPan, name: "Pan", pan: *ch.Pan}})
 		}
+		if ch.TimeOffsetMS != 0 {
+			add(slotDesc{builtin: builtinSlot{class: classTimeOffset, name: "Time Offset", offsetMS: ch.TimeOffsetMS}})
+		}
 		for _, snd := range ch.AuxSends {
 			add(slotDesc{builtin: builtinSlot{class: classBusSend, name: "Bus Send", busIndex: snd.BusIndex, sendAmount: snd.Amount}})
 		}
@@ -538,6 +548,8 @@ func buildBuiltinNode(b *Builder, s builtinSlot) map[string]any {
 		return buildBusSource(b, s.busIndex)
 	case classPan:
 		return buildPan(b, s.pan)
+	case classTimeOffset:
+		return buildTimeOffset(b, s.offsetMS)
 	case classBusSend:
 		return buildBusSend(b, s.busIndex, s.sendAmount)
 	case classFilePlayer:
@@ -600,6 +612,9 @@ func validateRenderGraph(spec BuildSpec) error {
 		}
 		if ch.Pan != nil && (ch.Kind != KindAudio || math.IsNaN(*ch.Pan) || math.IsInf(*ch.Pan, 0) || *ch.Pan < -1 || *ch.Pan > 1) {
 			return fmt.Errorf("channel %d: pan must be finite within -1..1 on an audio strip", i)
+		}
+		if ch.TimeOffsetMS != 0 && (ch.Kind != KindAudio || math.IsNaN(ch.TimeOffsetMS) || math.IsInf(ch.TimeOffsetMS, 0)) {
+			return fmt.Errorf("channel %d: a time offset must be finite and on an audio strip", i)
 		}
 		if ch.Kind != KindAudio {
 			continue
