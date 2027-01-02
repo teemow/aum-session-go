@@ -3,7 +3,7 @@ module github.com/teemow/aum-session-go
 go 1.26.3
 
 require (
-	github.com/teemow/midi-device v0.4.15
+	github.com/teemow/midi-device v1.3.17
 	howett.net/plist v1.0.1
 )
 
