@@ -698,6 +698,34 @@ func TestBuildAUXNodeComponentIcon(t *testing.T) {
 	}
 }
 
+// TestBuildSessionWithIconIsTheSameFile asserts that the same spec gives the
+// same bytes every time, also when a node carries an icon.
+func TestBuildSessionWithIconIsTheSameFile(t *testing.T) {
+	icon := archivedIcon(t, []byte("\x89PNG\r\n\x1a\nFAKEICON"))
+	build := func() []byte {
+		t.Helper()
+		s, _, err := BuildSession(BuildSpec{Channels: []ChannelSpec{{Kind: KindAudio, Title: "Lead", Nodes: []NodeSpec{{
+			Component:     device.ProbeComponent{Type: "aumu", Subtype: "iSEM", Manufacturer: "Artu"},
+			ComponentName: "Arturia: iSEM",
+			ComponentIcon: icon,
+		}}}, {Kind: KindAudio, Title: "Master"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := s.Archive().Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	first := build()
+	for range 20 {
+		if !bytes.Equal(first, build()) {
+			t.Fatal("the same spec is written as two different files")
+		}
+	}
+}
+
 // TestGraftComponentIconFallback asserts the graft helper degrades gracefully:
 // empty bytes and undecodable bytes both yield ok=false (the node then omits
 // componentIcon) so a missing/corrupt icon never breaks authoring.
