@@ -433,9 +433,11 @@ func classDefParents(v any, name string) []string {
 func (b *Builder) graftConcrete(src *Archive, obj any, memo map[UID]UID) any {
 	switch x := obj.(type) {
 	case map[string]any:
+		// The order the fields are followed in is the order their objects get
+		// in the archive, so it has to be the same every time.
 		out := make(map[string]any, len(x))
-		for k, vv := range x {
-			out[k] = b.Graft(src, vv, memo)
+		for _, k := range sortedKeys(x) {
+			out[k] = b.Graft(src, x[k], memo)
 		}
 		return out
 	case []any:
